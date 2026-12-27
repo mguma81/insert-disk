@@ -2,6 +2,7 @@
 
 Usage:  python setup_games.py [main folder, e.g. E:\\] [options]
   --from FOLDER   also take games from this folder (they are copied, the folder is not changed)
+  --replace       a different image of a game that is on the stick takes its place (the old one goes to "Set aside")
   --pictures      download pictures of the games from the internet (needs Pillow for the menu)
   --yes           do not ask before the files are moved
   --lang en|pl    language of the menu, kept for later runs
@@ -33,6 +34,7 @@ import pictures
 import texts
 from texts import tr
 
+VERSION = "1.1"                                 # of the whole project; kept on the stick in Menu/version.txt
 SIZE = 901120                                   # a normal Amiga disk image
 IMAGES = {".adf", ".adz", ".dms", ".ipf"}
 OWN = {n.lower() for n in menu.SKIP} | {"menu-a500.prg", "menu-a1200.prg", "previews.dat", "previews.tmp", "readme.txt"}
@@ -75,6 +77,20 @@ def nothing(done=0, total=0, text=""):
 
 
 # ---------------------------------------------------------------- state of the stick
+def version_key(version):
+    return tuple(int(x) for x in version.split("."))
+
+
+def stick_version(root):
+    """Version of the menu on the stick, None if there is none. Version 1.0 did not leave its number."""
+    p = root / "Menu" / "version.txt"
+    if p.is_file():
+        s = p.read_text("ascii", "ignore").strip()
+        return s if re.fullmatch(r"\d{1,4}(\.\d{1,4}){1,3}", s) else "1.0"
+    built = any((root / "ADF" / f"menu-{m}.adf").is_file() for m in ("a500", "a1200"))
+    return "1.0" if built and (root / "Menu" / "menu.py").is_file() else None
+
+
 def has_kickstart(root, entry):
     p = root / "THEA1200" / "Kickstarts" / KICKSTARTS[entry]
     return p.is_file() and p.stat().st_size > 0
@@ -195,6 +211,74 @@ def write(path, data):
         raise
 
 
+# ---------------------------------------------------------------- the older Polish edition
+OLD_BACKUP = f"{ASIDE}/Old Polish menu"
+OLD_ENTRIES = [e + x for e in ENTRIES["pl"] for x in (".cfg", ".adf")]
+OLD_REPLACED = [*OLD_ENTRIES, "Menu/menu.py", *(f"ADF/menu-{m}.{x}" for m in ("a500", "a1200") for x in ("adf", "prg"))]
+OLD_ADF = ["ADF/000-pusta.adf", "ADF/000-zacheta.adf", "ADF/000-zacheta-a500.adf", "ADF/000-zacheta-a1200.adf", "ADF/podglad.dat"]
+OLD_MENU = ["Menu/obrazy.py", "Menu/porzadkuj.py", "Menu/zacheta.py", "Menu/Odswiez menu.bat", "Menu/gatunki.txt", "Menu/zdjecia.txt",
+            "Menu/gry.txt"]                     # gry.txt is the last one: while it is there, the work is not finished
+OLD_NAMES = {"Menu/gry.txt": "Menu/games.txt", "Menu/zdjecia.txt": "Menu/pictures.txt", "ADF/podglad.dat": "ADF/previews.dat"}
+
+
+def old_edition(root):
+    """Is this the older Polish edition, with the folders Ulubione and Zapisy? They stay after the change, as a copy."""
+    return (root / "Menu/gry.txt").is_file() or (
+        (root / "Ulubione").is_dir() and (root / "Zapisy").is_dir() and not (root / "Menu/version.txt").is_file())
+
+
+def convert_old(source, root, progress=nothing):
+    """Changes the older Polish edition into this one. Can be started again after an interruption.
+
+    Favourites and saved states are recognised by sums of the paths of the games, which do not change, so they only
+    need other file names. Returns (games, saved states, favourites)."""
+    backup, old_favs = root / OLD_BACKUP, root / "Ulubione/ulubione.dat"
+    todo = [(root / a, root / b) for a, b in OLD_NAMES.items()]
+    saves = 0
+    for p in sorted((root / "Zapisy").glob("*.uss")):
+        name = p.name
+        if name.lower().startswith("robocza-"):         # an unfinished copy
+            continue
+        for a, b in (("biezacy-", "current-"), ("inny-", "other-")):
+            if name.lower().startswith(a):
+                name = b + name[len(a):]
+        saves += re.match(r"A\d+-[0-9A-F]{8}\.uss$", name, re.I) is not None
+        todo.append((p, root / "Saves" / name))
+    need = sum(a.stat().st_size for a, b in todo if a.is_file() and not b.exists()) + (60 << 20)
+    if shutil.disk_usage(root).free < need:
+        raise Problem(tr("Not enough free space: {n} MB needed.", n=need >> 20))
+    for n, name in enumerate(OLD_REPLACED):
+        progress(n, len(OLD_REPLACED), Path(name).name)
+        if (root / name).is_file() and not (backup / name).exists():
+            write(backup / name, (root / name).read_bytes())
+    for n, (a, b) in enumerate(todo):
+        progress(n, len(todo), a.name)
+        if a.is_file() and not b.exists():              # what exists is complete and maybe newer
+            write(b, a.read_bytes())
+    favs, target = old_favs.read_bytes() if old_favs.is_file() else b"", root / "Favourites/favourites.dat"
+    if len(favs) == len(menu.EMPTY_FAVS) and favs[:4] == b"ULU1" and not target.exists():
+        write(target, menu.EMPTY_FAVS[:4] + favs[4:])
+    speed = drive_speed(backup)
+    for name in OLD_ENTRIES:                            # the copies are safe; without this they would be kept as .old, too
+        p = root / name
+        if p.is_file() and (backup / name).is_file() and p.read_bytes() == (backup / name).read_bytes():
+            p.unlink()
+    install_menu_files(source, root, progress)
+    set_drive_speed(root, speed)
+    put_aside(root, OLD_ADF, backup)
+    progress(0, 0, tr("Building the menu"))
+    count, _ = build_menu(root)
+    put_aside(root, OLD_MENU, backup)
+    return count, saves, int.from_bytes(favs[4:6], "big") if favs[:4] == b"ULU1" else 0
+
+
+def put_aside(root, names, backup):
+    for name in names:
+        if (root / name).is_file():
+            (backup / name).parent.mkdir(parents=True, exist_ok=True)
+            os.replace(root / name, backup / name)
+
+
 # ---------------------------------------------------------------- names of games and disks
 def clean(name):
     """Plain ASCII name that is allowed on the stick and in the menu."""
@@ -270,6 +354,8 @@ class Plan:
         self.sorted = 0             # disks that are already in place
         self.archives = []          # ZIP files inside ADF, moved aside once they are unpacked
         self.size = 0               # bytes to be written
+        self.updates = {}           # target -> file on the stick with the same name and other contents
+        self.replace = False        # True: the new files take the place of those in updates
 
     @property
     def disks(self):
@@ -412,7 +498,10 @@ def group(plan, items):
                     continue
                 games.setdefault(name.lower(), (name, []))[1].append((it, num))
     adf = plan.root / "ADF"
-    taken = {p.relative_to(adf).as_posix().lower() for p in adf.rglob("*")}
+    paths = [p.relative_to(adf) for p in adf.rglob("*")]
+    taken = {p.as_posix().lower() for p in paths}
+    present = {p.as_posix().lower(): p.as_posix() for p in paths if p.suffix.lower() in IMAGES and is_sorted(p.parts)
+               and (adf / p).is_file()}
     extra = {}
     for key, (name, disks) in list(games.items()):      # "Game (Publisher) save" belongs to "Game (Publisher)"
         m = re.fullmatch(r"(.+\)) ([\w][\w .-]*)", name)
@@ -442,9 +531,12 @@ def group(plan, items):
             if not folder and num > 1:
                 stem += f" (Disk {num})"
             target, n = stem + it.ext, 2
+            old = present.pop(target.lower(), None)     # only one new file can take its place
             while target.lower() in taken:
                 target, n = f"{stem} [{n}]{it.ext}", n + 1
             taken.add(target.lower())
+            if old:
+                plan.updates[target] = old
             files.append((it, target))
             if it.member or not it.inside:
                 plan.size += SIZE
@@ -488,6 +580,10 @@ def apply_plan(plan, progress=nothing):
                 progress(done, total, name)
                 done += 1
                 dst = adf / target
+                if plan.replace and target in plan.updates:     # the same path: favourites and saved states stay
+                    dst = adf / plan.updates[target]
+                    if dst.exists():
+                        move(dst, root / ASIDE / "Replaced" / dst.name)
                 if it.inside and it.member is None:
                     move(it.path, dst)
                     opened.add(it.path.parent)
@@ -691,6 +787,7 @@ def build_menu(root):
         raise Problem(str(e)) from e
     finally:
         sys.stdout = old
+    write(root / "Menu" / "version.txt", VERSION.encode("ascii") + b"\n")      # last, so that a broken update is noticed
     return count, out.getvalue()
 
 
@@ -701,6 +798,9 @@ YES = ("y", "yes", "t", "tak")
 def summary(plan):
     out = [tr("Games to sort: {games} ({disks} disks). Already in place: {sorted} disks.", games=len(plan.games), disks=plan.disks,
               sorted=plan.sorted), tr("Duplicates: {dupes}. Problems: {bad}.", dupes=plan.duplicates, bad=len(plan.problems))]
+    if plan.updates:
+        out.append(tr("Other versions of disks on the stick: {n}", n=len(plan.updates)) + ": "
+                   + (tr("they replace the old ones") if plan.replace else tr("both are kept")))
     for name, files in plan.games:
         out.append(f"  ADF/{files[0][1]}" + (f"  (+{len(files) - 1})" if len(files) > 1 else ""))
     for title, lines in ((tr("Please check:"), plan.unsure), (tr("Problems:"), plan.problems)):
@@ -713,6 +813,7 @@ def main():
     ap = argparse.ArgumentParser(description="Sorts the games on the stick, gets pictures and builds the menu.")
     ap.add_argument("root", nargs="?", help="main folder of the stick, e.g. E:\\")
     ap.add_argument("--from", dest="source", help="also copy games from this folder")
+    ap.add_argument("--replace", action="store_true", help="a different image of a game on the stick takes its place")
     ap.add_argument("--pictures", action="store_true", help="download pictures from the internet")
     ap.add_argument("--yes", action="store_true", help="do not ask")
     ap.add_argument("--lang", choices=list(texts.LANGUAGES), help="language of the menu")
@@ -724,6 +825,11 @@ def main():
         raise Problem(tr("There is no folder {folder}", folder=root))
     texts.set_language(args.lang or texts.read_language(root / "Menu") or "en")
     print(tr("Stick:"), root)
+    if old_edition(root):
+        raise Problem(tr("This stick has the older Polish menu. Update it with the Windows program Insert Disk."))
+    found = stick_version(root)
+    if found and version_key(found) > version_key(VERSION):
+        raise Problem(tr("The menu on the stick is newer ({stick}) than this program ({program}).", stick=found, program=VERSION))
     prepare_console_folder(root)
     apply_language(root)
     if args.undo:
@@ -731,6 +837,7 @@ def main():
             print("  ", line)
     else:
         plan = make_plan(root, args.source)
+        plan.replace = args.replace
         print(summary(plan))
         if not plan.empty:
             if not args.yes and input(tr("Sort the games like this? [y/N] ")).strip().lower() not in YES:

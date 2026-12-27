@@ -222,4 +222,86 @@ with tempfile.TemporaryDirectory() as tmp:
     S.build_menu(root)
     assert ({p.name for p in root.iterdir()}, games.read_text("utf-8-sig")) == english and S.drive_speed(root) == 100
     assert (root / "ADF/000-insert-a500.adf").read_bytes() == hint == (STICK / "ADF/000-insert-a500.adf").read_bytes()
+
+    # version on the stick: written after a build; 1.0 left no number, an unfinished stick has no version
+    version = root / "Menu/version.txt"
+    assert version.read_text().strip() == S.VERSION == S.stick_version(root)
+    version.unlink()
+    assert S.stick_version(root) == "1.0"
+    version.write_text("rubbish")
+    assert S.stick_version(root) == "1.0" and S.version_key("1.10") > S.version_key("1.9") > S.version_key("1.0")
+    empty = tmp / "empty"
+    S.install_menu_files(STICK, empty)
+    assert S.stick_version(empty) is None
+
+    # another version of a game: kept as a second one, or put in its place; both can be undone
+    lib = tmp / "lib"
+    old_a, new_a, new_b, other = disk(), disk(), disk(), disk()
+    put(lib / "ADF", {"Z/Zool/Zool A.adf": old_a, "Z/Zool/Zool B.adf": other, "s/solo.adf": old_a[::-1]})
+    news = tmp / "news"
+    put(news, {"Zool (Disk 1 of 2).adf": new_a, "Zool (Disk 2 of 2).adf": other, "Solo.adf": new_b, "Fresh.adf": disk()})
+    was = state(lib)
+    plan = S.make_plan(lib, news)
+    assert set(plan.updates.values()) == {"Z/Zool/Zool A.adf", "s/solo.adf"} and plan.duplicates == 1 and not plan.replace, plan.updates
+    S.apply_plan(plan)
+    assert (lib / "ADF/Z/Zool/Zool A.adf").read_bytes() == old_a and (lib / "ADF/Z/Zool/Zool A [2].adf").read_bytes() == new_a
+    assert S.undo(lib) == [] and state(lib) == was
+    for stop in (None, 0, 1, 2, 3):
+        def progress(done=0, total=0, text="", stop=stop):
+            if stop is not None and done >= stop:
+                raise Stop
+        plan = S.make_plan(lib, news)
+        plan.replace = True
+        try:
+            S.apply_plan(plan, progress)
+        except Stop:
+            pass
+        now = state(lib)
+        assert set(now.values()) >= set(was.values()), "an old disk was lost"
+        if stop is None:
+            assert (lib / "ADF/Z/Zool/Zool A.adf").read_bytes() == new_a and (lib / "ADF/s/solo.adf").read_bytes() == new_b
+            assert (lib / "Set aside/Replaced/Zool A.adf").read_bytes() == old_a and (lib / "ADF/F/Fresh.adf").is_file()
+            assert len(now) == 6 and S.make_plan(lib, news).empty
+        assert (S.undo(lib) == [] if S.can_undo(lib) else stop == 0) and state(lib) == was, stop
+
+    # the older Polish edition: everything is taken over, also after an interruption at any moment
+    crc = S.zlib.crc32
+    pl500, pl1200 = S.ENTRIES["pl"]
+    for language, stops in (("pl", range(0, 60, 3)), ("en", (None,))):
+        for stop in stops:
+            S.texts.set_language(language)
+            old = tmp / f"old-{language}-{stop}"
+            cfg = (STICK / (S.ENTRIES["en"][0] + ".cfg")).read_bytes().replace(b"GAMES:", b"GRY:").replace(b"floppy_speed=200", b"floppy_speed=100", 1)
+            path = "ADF/Z/Zool.adf"
+            favs = b"ULU1" + (1).to_bytes(2, "big") + bytes(2) + crc(path.encode()).to_bytes(4, "big") + bytes(2036)
+            state_name = f"{crc(path.encode()):08X}.uss"
+            put(old, {path: b"zool", "ADF/M/Moon.adf": b"moon", "ADF/000-pusta.adf": b"0", "ADF/000-zacheta-a500.adf": b"1", "ADF/podglad.dat": b"",
+                      "ADF/menu-a500.adf": b"old menu", "ADF/menu-a500.prg": b"old prg", "Menu/menu.py": b"old py", "Menu/gatunki.txt": b"x",
+                      "Menu/gry.txt": f"Logiczne | Moj Zool | obie | {path}\n".encode("utf-8-sig"), "Menu/zdjecia.txt": f"{path} | Zool\n".encode("utf-8-sig"),
+                      "Ulubione/ulubione.dat": favs, "Zapisy/A500-" + state_name: b"state", "Zapisy/biezacy-A500.uss": b"last",
+                      "Zapisy/inny-A1200.uss": b"other", "Zapisy/robocza-A500.uss": b"part", pl500 + ".cfg": cfg, pl500 + ".adf": b"hint",
+                      pl1200 + ".cfg": cfg, pl1200 + ".adf": b"hint", "Amiga CD32.cfg": b"cd32"})
+            was = state(old)
+            assert S.old_edition(old)
+            steps = iter(range(10 ** 6))
+
+            def progress(done=0, total=0, text="", stop=stop, steps=steps):
+                if next(steps) == stop:
+                    raise Stop
+            try:
+                S.convert_old(STICK, old, progress)
+            except Stop:
+                assert S.old_edition(old), "an unfinished change must be noticed"
+            count, saves, favourites = S.convert_old(STICK, old) if S.old_edition(old) else (dict(A500=2, A1200=2), 1, 1)
+            assert count == dict(A500=2, A1200=2) and (saves, favourites) == (1, 1), (stop, count, saves, favourites)
+            now = state(old)
+            assert not S.old_edition(old) and S.stick_version(old) == S.VERSION and S.drive_speed(old) == 100
+            assert (old / "Favourites/favourites.dat").read_bytes() == b"FAV1" + favs[4:]
+            assert {p.name: p.read_bytes() for p in (old / "Saves").iterdir()} == {"A500-" + state_name: b"state", "current-A500.uss": b"last", "other-A1200.uss": b"other"}
+            assert ("Logiczne | Moj Zool | obie |" if language == "pl" else "Puzzle games | Moj Zool | both |") in (old / "Menu/games.txt").read_text("utf-8-sig")
+            assert {p: now[p] for p in was if p.startswith(("Ulubione", "Zapisy", "ADF/Z", "ADF/M/", "Amiga CD32"))} == {
+                p: h for p, h in was.items() if p.startswith(("Ulubione", "Zapisy", "ADF/Z", "ADF/M/", "Amiga CD32"))}
+            assert set(now.values()) >= set(was.values()) and S.make_plan(old).empty and not list(old.rglob("*.old")) and not list(old.rglob("*.part"))
+            assert {p.name for p in old.glob("*.cfg")} == {"Amiga CD32.cfg", *(e + ".cfg" for e in S.ENTRIES[language])}
+    S.texts.set_language("en")
 print("ok")

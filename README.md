@@ -55,7 +55,11 @@ Download `Insert Disk.exe` from the Releases page and start it. There is nothing
 
 You do not have to download anything else: when you start an entry for the first time, the console copies its own Kickstart files to the stick. If you would rather have them there right away, choose "Get the package" in the options. The program opens the Retro Games page and unpacks the ZIP file you download there.
 
-To add games later, start the program again. To update the menu on a stick to a newer version, or to change its language, start the new program, choose the stick and then "Use the stick". Games, favourites, saves and the drive speed are kept.
+**Adding games later.** Start the program again and choose the folder with the new games. Games that are already on the stick are skipped. If a disk has the same name but other contents, for example a newer version, you can keep both or replace the old one. The old disk is moved to `Set aside/Replaced`, and you can undo it. A disk also differs if a game saved something to it, so "Keep both" is the default.
+
+**Updating the menu.** Start the new program, choose the stick and press "Next". If the menu on the stick is older, the program offers an update. Games, favourites, saves, pictures and the drive speed are kept. A stick with a newer menu is not changed. See the [changelog](CHANGELOG.md) for what is new.
+
+**Changing the language.** Choose the language on the first screen, then the stick and "Use the stick".
 
 **"Windows protected your PC".** The program has no paid digital signature, so Windows may show this message, and some antivirus programs may be suspicious. You can compare the file with the SHA-256 sum given on the Releases page, build the program yourself (see below), or use the scripts.
 
@@ -170,7 +174,7 @@ The program can download screenshots from the [libretro-thumbnails](https://gith
 |---|---|
 | `menu.py` | builds the menu disks `ADF/menu-a500.adf` and `ADF/menu-a1200.adf`, and the same programs as `.prg` files for fast loading |
 | `pictures.py` | converts pictures for the menu (used by `menu.py`) |
-| `setup_games.py` | sorts the games, downloads pictures and builds the menu; `--undo` reverses the sorting, `--lang` changes the language |
+| `setup_games.py` | sorts the games, downloads pictures and builds the menu; `--replace` puts new versions of disks in place of the old ones, `--undo` reverses the sorting, `--lang` changes the language |
 | `hintdisk.py` | makes the two disks that add the hint to the insert-disk screen |
 | `texts.py` | all texts in English and Polish |
 | `font.txt` | the menu font as text, drawn for this project |

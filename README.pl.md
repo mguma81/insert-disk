@@ -55,7 +55,11 @@ Pobierz `Insert Disk.exe` z działu Releases i uruchom. Na komputerze niczego ni
 
 Niczego więcej nie trzeba pobierać: przy pierwszym uruchomieniu konsola sama kopiuje swoje pliki Kickstart na pendrive. Jeśli wolisz mieć je od razu, wybierz w opcjach „Pobierz pakiet”. Program otworzy stronę Retro Games i rozpakuje pobrany stamtąd plik ZIP.
 
-Żeby dodać gry, uruchom program jeszcze raz. Żeby zaktualizować menu do nowszej wersji albo zmienić jego język, uruchom program, wybierz pendrive i naciśnij „Użyj pendrive'a”. Gry, ulubione, zapisy i prędkość stacji zostaną.
+**Dodawanie gier.** Uruchom program jeszcze raz i wskaż folder z nowymi grami. Gry, które są już na pendrivie, zostaną pominięte. Jeśli dyskietka nazywa się tak samo, ale ma inną zawartość, na przykład jest nowszą wersją, możesz zostawić obie albo zastąpić starą. Stara trafia do folderu `Set aside/Replaced` i można to cofnąć. Dyskietka różni się też wtedy, gdy gra coś na niej zapisała, dlatego domyślnie zostają obie.
+
+**Aktualizacja menu.** Uruchom nowy program, wybierz pendrive i naciśnij „Dalej”. Jeśli menu na pendrivie jest starsze, program zaproponuje aktualizację. Gry, ulubione, zapisy, zdjęcia i prędkość stacji zostaną. Pendrive z nowszym menu nie zostanie zmieniony. Co nowego: [lista zmian](CHANGELOG.md).
+
+**Zmiana języka.** Wybierz język na pierwszym ekranie, potem pendrive i „Użyj pendrive'a”.
 
 **„System Windows ochronił ten komputer”.** Program nie ma płatnego podpisu cyfrowego, więc Windows może pokazać taki komunikat, a niektóre antywirusy mogą być podejrzliwe. Możesz porównać plik z sumą SHA-256 podaną w dziale Releases, zbudować program samodzielnie (opis niżej) albo użyć skryptów.
 
@@ -170,7 +174,7 @@ Program może pobrać zdjęcia z kolekcji [libretro-thumbnails](https://github.c
 |---|---|
 | `menu.py` | tworzy dyskietki z menu `ADF/menu-a500.adf` i `ADF/menu-a1200.adf` oraz te same programy jako pliki `.prg`, do szybkiego wczytywania |
 | `pictures.py` | przerabia zdjęcia na potrzeby menu (używa go `menu.py`) |
-| `setup_games.py` | układa gry, pobiera zdjęcia i buduje menu; `--undo` cofa układanie, `--lang` zmienia język |
+| `setup_games.py` | układa gry, pobiera zdjęcia i buduje menu; `--replace` zastępuje stare dyskietki nowymi wersjami, `--undo` cofa układanie, `--lang` zmienia język |
 | `hintdisk.py` | tworzy dwie dyskietki, które dodają podpowiedź na ekranie z dyskietką |
 | `texts.py` | wszystkie teksty po angielsku i po polsku |
 | `font.txt` | czcionka menu zapisana jako tekst, narysowana dla tego projektu |

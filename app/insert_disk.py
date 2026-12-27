@@ -25,13 +25,14 @@ import setup_games as core  # noqa: E402
 import texts  # noqa: E402
 from texts import tr  # noqa: E402
 
-VERSION = "1.0"
+VERSION = core.VERSION
 BLUE, WHITE, BLACK, ORANGE = (0, 85, 170), (255, 255, 255), (0, 0, 34), (255, 136, 0)
 COLS, ROWS, CW, CH = 56, 26, 8, 12
 W, H = COLS * CW, ROWS * CH
 PACKAGE_URL = "https://retrogames.biz/links/thea1200/whdload"
+RELEASES_URL = "https://github.com/mguma81/insert-disk/releases"
 STEPS = ("Stick", "Games", "Options", "Ready")
-DEFAULTS = ("Next", "Start", "Done", "Open web page", "Choose folder", "Insert disk!", "Close", "Look again")
+DEFAULTS = ("Next", "Update", "Start", "Done", "Open web page", "Choose folder", "Insert disk!", "Close", "Look again")
 menu.FONT, menu.GENRES = STICK_FILES / "Menu" / "font.txt", STICK_FILES / "Menu" / "genres.txt"
 GLYPHS = menu.load_font()
 
@@ -42,6 +43,7 @@ class Ui:
         self.page, self.buttons, self.focus = "welcome", [], 0
         self.root = self.source = self.plan = None
         self.drives, self.drive, self.message = [], -1, ""
+        self.found = None                       # version of the menu on the stick
         self.fs, self.typed, self.inside = "exFAT", "", []
         self.pictures, self.speed, self.sound = False, 200, True
         self.scroll, self.frame, self.shown = 0, 0, ""
@@ -207,9 +209,6 @@ class Ui:
                 self.message = "This stick has a GPT partition table. The console may not see it; an MBR one is needed."
             self.check_root()
 
-    def polish(self, root):
-        return (root / "Ulubione").is_dir() and (root / "Zapisy").is_dir()
-
     def go_format(self):
         dr = self.drives[self.drive]
         root = Path(dr.path)
@@ -217,8 +216,8 @@ class Ui:
             self.inside = sorted(p.name for p in root.iterdir() if p.name != "System Volume Information") if dr.fs else []
         except OSError:
             self.inside = [tr("(cannot be read)")]
-        if dr.fs and self.polish(root):
-            self.message = "This stick holds the older Polish edition with its favourites and saves. It will not be formatted here."
+        if dr.fs and core.old_edition(root):
+            self.message = "This stick holds the older Polish edition with its favourites and saves. Update it instead of formatting."
             return
         self.fs = "FAT32" if dr.size and dr.size <= disks.FAT32_LIMIT else "exFAT"
         self.typed, self.message, self.page = "", "", "format"
@@ -285,12 +284,67 @@ class Ui:
             self.check_root()
 
     def check_root(self):
-        if self.root and self.polish(self.root):
-            self.root, self.message = None, "This stick holds the older Polish edition of the menu, with its own favourites and saves. Use another one."
+        if self.root and core.old_edition(self.root):
+            self.message = "The older Polish menu is on this stick. Press Next to update it."
+        elif self.root:
+            self.found = core.stick_version(self.root)
+            if self.found and self.found != VERSION and not self.message.startswith("This stick has a GPT"):
+                self.message = tr("Menu {stick} is on this stick, this program has version {program}.", stick=self.found, program=VERSION)
 
     def stick_chosen(self):
+        self.message, self.found = "", core.stick_version(self.root)
+        if core.old_edition(self.root):
+            self.page = "convert"
+        elif self.found and self.found != VERSION:
+            self.page = "update"
+        else:
+            self.start("Copying the menu files", self.work_install, self.after_install)
+
+    def page_update(self):
+        self.steps(0)
+        newer = core.version_key(self.found) > core.version_key(VERSION)
+        self.lines(4, "The stick has a newer menu" if newer else "The menu on the stick can be updated", fg=ORANGE)
+        self.lines(6, tr("On the stick: version {v}", v=self.found), tr("This program: version {v}", v=VERSION))
+        self.button(2, 23, "Back", self.go_stick)
+        if newer:
+            self.lines(9, "Nothing was changed on it. Please download", "the newer Insert Disk and use that one.")
+            self.button(38, 23, "Open web page", lambda: self.hooks.open_url(RELEASES_URL))
+            return
+        self.lines(9, "These stay as they are: games, favourites, saved", "games, pictures and the drive speed.")
+        self.lines(12, "If you changed a settings file (.cfg) or genres.txt,", "your version is kept next to it as .old.")
+        if texts.read_language(self.root / "Menu") not in (None, texts.language):
+            self.lines(15, tr("The menu will change its language to: {language}", language=texts.LANGUAGES[texts.language]), fg=ORANGE)
+        self.lines(17, *self.wrap(self.message)[:2], fg=ORANGE)
+        self.lines(20, "Do not remove the stick until the program is ready.", "You can add games after the update.")
+        self.button(44, 23, "Update", lambda: self.start("Copying the menu files", self.work_update, self.finished))
+
+    def page_convert(self):
+        """The older Polish edition, made before the first published version."""
+        self.steps(0)
+        self.lines(4, "The older Polish menu is on this stick", fg=ORANGE)
+        self.lines(6, tr("This program changes it into version {v}.", v=VERSION), "Games, genres, pictures, favourites, saved games and",
+                   "the drive speed are taken over.")
+        self.lines(10, "The old folders Ulubione and Zapisy stay as a copy.", "Other old files go to the folder Set aside.")
+        if texts.language != "pl":
+            self.lines(14, tr("The menu will change its language to: {language}", language=texts.LANGUAGES[texts.language]), fg=ORANGE)
+        self.lines(16, *self.wrap(self.message)[:2], fg=ORANGE)
+        self.lines(19, "Do not remove the stick until the program is ready.", "You can add games after the update.")
+        self.button(2, 23, "Back", self.go_stick)
+        self.button(44, 23, "Update", lambda: self.start("Updating the older menu", self.work_convert, self.finished))
+
+    def work_convert(self):
         self.message = ""
-        self.start("Copying the menu files", self.work_install, self.after_install)
+        count, saves, favourites = core.convert_old(STICK_FILES, self.root, self.progress)
+        self.speed = core.drive_speed(self.root)
+        return [tr("The menu now has version {v}", v=VERSION),
+                *(tr("{machine}: {n} games", machine=m, n=count[k]) for m, k in (("Amiga 500", "A500"), ("Amiga 1200", "A1200"))),
+                tr("Saved games: {saves}, favourites: {favourites}", saves=saves, favourites=favourites)]
+
+    def work_update(self):
+        self.message = ""
+        self.work_install()
+        core.set_drive_speed(self.root, self.speed)
+        return [tr("The menu now has version {v}", v=VERSION)] + self.work_menu()
 
     def work_install(self):
         self.speed = core.drive_speed(self.root)
@@ -305,7 +359,7 @@ class Ui:
     def page_games(self):
         self.steps(1)
         self.lines(4, "Your games", fg=ORANGE)
-        self.lines(6, "Choose the folder with your disk images (ADF, ZIP).", "They are copied and sorted from A to Z;",
+        self.lines(6, "Choose the folder with new disk images (ADF, ZIP).", "They are copied and sorted from A to Z;",
                    "the disks of one game are put together.", "Your folder itself is not changed.")
         self.lines(11, "Are the games already in the ADF folder of the stick?", "Then press Use the stick.")
         self.lines(14, "You will see the plan before anything is moved.")
@@ -350,6 +404,21 @@ class Ui:
             y = 7 * CH - 2 + size * self.scroll // span
             self.d.rectangle([W - 18, y, W - 15, y + max(6, size * n // span)], fill=ORANGE)
         self.button(2, 23, "Back", lambda: self.show("games"))
+        self.button(44, 23, "Next", lambda: self.show("versions" if p.updates else "options"))
+
+    def page_versions(self):
+        """Files with the name of a game on the stick, but with other contents."""
+        self.steps(1)
+        p, names = self.plan, list(self.plan.updates.values())
+        self.lines(4, "Other versions of games on the stick", fg=ORANGE)
+        self.lines(5, tr("Same name, other contents. Disks: {n}", n=len(names)))
+        for i, s in enumerate(names[:6] if len(names) < 7 else names[:5] + ["..."]):
+            self.write(3, 7 + i, s if len(s) <= 50 else s[:35] + "..." + s[-12:])
+        self.choice(4, 14, "Keep both", not p.replace, lambda: setattr(p, "replace", False))
+        self.choice(30, 14, "Replace old", p.replace, lambda: setattr(p, "replace", True))
+        self.lines(16, "Replace old: the game stays in favourites, the old", "disk goes to the folder Set aside. You can undo it.")
+        self.lines(19, "Careful: a disk also differs if a game saved to it.", "Old saved states may not fit a new version.")
+        self.button(2, 23, "Back", lambda: self.show("plan"))
         self.button(44, 23, "Next", lambda: self.show("options"))
 
     def page_options(self):
@@ -418,10 +487,13 @@ class Ui:
                 out.append(tr("Pictures: {have} of {all} games", have=have, all=games))
             except core.Problem as e:
                 out.append(str(e))
+        return self.work_menu() + out
+
+    def work_menu(self):
         self.events.put(("title", "Building the menu"))
         self.progress(0, 0, "This can take a few minutes with many pictures")
         count, _ = core.build_menu(self.root)
-        return [tr("{machine}: {n} games", machine=m, n=count[k]) for m, k in (("Amiga 500", "A500"), ("Amiga 1200", "A1200"))] + out
+        return [tr("{machine}: {n} games", machine=m, n=count[k]) for m, k in (("Amiga 500", "A500"), ("Amiga 1200", "A1200"))]
 
     def finished(self, result):
         self.result, self.page, self.plan = result, "done", None
@@ -553,6 +625,8 @@ class Ui:
                     self.message, self.page = value, "error"
                 else:
                     self.page, self.message = self.back_to, "Stopped. What was sorted so far can be undone."
+                    if self.page in ("update", "convert"):
+                        self.message = "Stopped. Press Update to finish it."
                     if self.page in ("plan", "options"):
                         self.page = "games"
 
