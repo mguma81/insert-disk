@@ -1,0 +1,14 @@
+VSVersionInfo(
+  ffi=FixedFileInfo(filevers=(1, 0, 0, 0), prodvers=(1, 0, 0, 0)),
+  kids=[
+    StringFileInfo([StringTable('040904B0', [
+      StringStruct('CompanyName', 'GuMa'),
+      StringStruct('FileDescription', 'Insert Disk - game menu for THEA1200 (unofficial)'),
+      StringStruct('FileVersion', '1.0'),
+      StringStruct('LegalCopyright', '(c) 2026 GuMa, MIT License'),
+      StringStruct('OriginalFilename', 'Insert Disk.exe'),
+      StringStruct('ProductName', 'Insert Disk'),
+      StringStruct('ProductVersion', '1.0')])]),
+    VarFileInfo([VarStruct('Translation', [1033, 1200])])
+  ]
+)

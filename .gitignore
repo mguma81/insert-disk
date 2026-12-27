@@ -1,0 +1,27 @@
+# Never commit games, Kickstart files, pictures or personal data.
+# Everything is ignored except the project's own files.
+/*
+!/.gitignore
+!/.gitattributes
+!/README.md
+!/README.pl.md
+!/LICENSE
+!/THIRD-PARTY.md
+!/app/
+!/docs/
+!/tests/
+!/usb-stick/
+/usb-stick/*
+!/usb-stick/Amiga 500 - game menu Amiga+F8.*
+!/usb-stick/Amiga 1200 - game menu Amiga+F8.*
+!/usb-stick/ADF/
+/usb-stick/ADF/*
+!/usb-stick/ADF/000-insert-*.adf
+!/usb-stick/Menu/
+/usb-stick/Menu/games.txt
+/usb-stick/Menu/pictures.txt
+/usb-stick/Menu/language.txt
+__pycache__/
+*.jsonl
+*.old
+*.part
